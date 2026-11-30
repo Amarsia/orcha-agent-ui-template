@@ -1,5 +1,3 @@
-import "server-only";
-
 import type { AgentRuntime, SessionSnapshot } from "orchajs";
 import { orcha } from "@/orcha";
 

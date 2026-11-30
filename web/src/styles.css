@@ -2,6 +2,8 @@
 
 :root {
   color-scheme: light;
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
   --bg: #ffffff;
   --page: #f5f5f6;
   --surface: #ffffff;

@@ -4,7 +4,7 @@
   "name": "Agent UI",
   "description": "A production-ready OrchaJS agent workspace with streaming, durable Amarsia cloud sessions, execution traces, and client actions.",
   "repository": "Amarsia/orcha-agent-ui-template",
-  "framework": "nextjs",
+  "framework": "hono",
   "category": "agent",
   "agent": {
     "entrypoint": "orcha/index.ts",

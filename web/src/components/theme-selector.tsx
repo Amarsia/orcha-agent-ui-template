@@ -1,14 +1,8 @@
-"use client";
-
 import { Laptop, Moon, Sun } from "lucide-react";
-import { useTheme } from "next-themes";
-import { useSyncExternalStore } from "react";
-
-const emptySubscribe = () => () => {};
+import { useTheme } from "./theme-provider";
 
 export function ThemeSelector() {
   const { theme, setTheme } = useTheme();
-  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
   return (
     <div className="theme-switcher" aria-label="Color theme">
       {([["light", Sun], ["dark", Moon], ["system", Laptop]] as const).map(([value, Icon]) => (
@@ -16,7 +10,7 @@ export function ThemeSelector() {
           key={value}
           type="button"
           aria-label={`${value} theme`}
-          aria-pressed={mounted && theme === value}
+          aria-pressed={theme === value}
           onClick={() => setTheme(value)}
         >
           <Icon aria-hidden="true" />

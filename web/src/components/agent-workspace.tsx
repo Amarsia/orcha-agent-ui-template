@@ -1,5 +1,3 @@
-"use client";
-
 import {
   AlertCircle,
   ArrowLeft,
@@ -32,8 +30,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { RichMarkdown } from "@/components/rich-markdown";
-import { ThemeSelector } from "@/components/theme-selector";
 import { appConfig } from "@/config/app";
 import type {
   ClientToolCall,
@@ -43,8 +39,10 @@ import type {
   SessionSnapshot,
   StreamEnvelope,
   Usage,
-} from "@/lib/types";
-import { textContent } from "@/lib/types";
+} from "@/server/lib/types";
+import { textContent } from "@/server/lib/types";
+import { RichMarkdown } from "./rich-markdown";
+import { ThemeSelector } from "./theme-selector";
 
 type ListResponse = { items?: SessionSnapshot[]; error?: string };
 type ApiError = { error?: string };
@@ -616,7 +614,6 @@ function AttachmentList({ attachments }: { attachments: MessageAttachment[] }) {
               className="message-image-link"
               title={attachment.name}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={attachment.url} alt={attachment.name} />
             </a>
           ))}
@@ -729,7 +726,6 @@ function Timeline({
     return (
       <div className="empty-state">
         <div className="empty-mark">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={appConfig.icon} alt={appConfig.name} />
         </div>
         <h1>{appConfig.name}</h1>
@@ -1160,7 +1156,6 @@ export function AgentWorkspace() {
         <div className="brand">
           <button type="button" className="brand-home" onClick={startNew}>
             <span className="brand-mark">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={appConfig.icon} alt={appConfig.name} />
             </span>
             <span className="brand-text">
@@ -1350,7 +1345,6 @@ export function AgentWorkspace() {
                     {attachments.map((file) => (
                       <div key={file.localId} data-error={Boolean(file.error) || undefined}>
                         {file.mimeType.startsWith("image/") && (file.previewUrl || file.url) ? (
-                          // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={file.previewUrl || file.url}
                             alt={file.name}

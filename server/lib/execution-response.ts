@@ -1,5 +1,5 @@
 import type { Execution } from "orchajs";
-import { responseHeaders } from "@/lib/visitor";
+import { responseHeaders } from "@/server/lib/visitor";
 
 const encoder = new TextEncoder();
 
