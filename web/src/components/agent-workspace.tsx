@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowUp,
   ArrowUpRight,
   BookOpen,
   Check,
@@ -11,10 +12,8 @@ import {
   History,
   Loader2,
   Menu,
-  Paperclip,
   PanelLeftClose,
   Plus,
-  Send,
   ShieldCheck,
   Sparkles,
   Wrench,
@@ -850,8 +849,16 @@ export function AgentWorkspace() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [prompt]);
 
   const refreshSessions = useCallback(async () => {
     const response = await fetch("/api/sessions?pageSize=40", { cache: "no-store" });
@@ -1340,94 +1347,99 @@ export function AgentWorkspace() {
                     <span>{error}</span>
                   </div>
                 ) : null}
-                {attachments.length ? (
-                  <div className="pending-files">
-                    {attachments.map((file) => (
-                      <div key={file.localId} data-error={Boolean(file.error) || undefined}>
-                        {file.mimeType.startsWith("image/") && (file.previewUrl || file.url) ? (
-                          <img
-                            src={file.previewUrl || file.url}
-                            alt={file.name}
-                            className="pending-thumb"
-                          />
-                        ) : (
-                          <FileText />
-                        )}
-                        <span title={file.error}>{file.name}</span>
-                        {file.uploading ? <Loader2 className="spin" /> : null}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
-                            setAttachments((current) =>
-                              current.filter((item) => item.localId !== file.localId),
-                            );
-                          }}
-                          disabled={file.uploading}
-                          aria-label={`Remove ${file.name}`}
-                        >
-                          <X />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-                <form className="composer" onSubmit={submit}>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    hidden
-                    multiple
-                    accept=".pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,image/png,image/jpeg,image/gif,image/webp"
-                    onChange={(event) => void selectFiles(event)}
-                  />
-                  <button
-                    type="button"
-                    className="attach-button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={
-                      !appConfig.allowFileUploads ||
-                      busy ||
-                      Boolean(pending) ||
-                      attachments.length >= appConfig.maxFilesPerRun
-                    }
-                    aria-label="Attach files"
-                    title={`Attach up to ${appConfig.maxFilesPerRun} files`}
-                  >
-                    <Paperclip />
-                  </button>
-                  <textarea
-                    value={prompt}
-                    onChange={(event) => setPrompt(event.target.value)}
-                    placeholder={
-                      detail
-                        ? "Send a follow-up instruction..."
-                        : "Enter agent instructions to run on demand..."
-                    }
-                    maxLength={20_000}
-                    rows={1}
-                    disabled={busy || Boolean(pending)}
-                    aria-label="Agent prompt"
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        event.currentTarget.form?.requestSubmit();
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  hidden
+                  multiple
+                  accept=".pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,image/png,image/jpeg,image/gif,image/webp"
+                  onChange={(event) => void selectFiles(event)}
+                />
+                <form className="composer-card" onSubmit={submit}>
+                  {attachments.length ? (
+                    <div className="composer-attachments">
+                      {attachments.map((file) => (
+                        <div key={file.localId} data-error={Boolean(file.error) || undefined}>
+                          {file.mimeType.startsWith("image/") && (file.previewUrl || file.url) ? (
+                            <img
+                              src={file.previewUrl || file.url}
+                              alt={file.name}
+                              className="pending-thumb"
+                            />
+                          ) : (
+                            <FileText />
+                          )}
+                          <span title={file.error}>{file.name}</span>
+                          {file.uploading ? <Loader2 className="spin" /> : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+                              setAttachments((current) =>
+                                current.filter((item) => item.localId !== file.localId),
+                              );
+                            }}
+                            disabled={file.uploading}
+                            aria-label={`Remove ${file.name}`}
+                          >
+                            <X />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div className="composer-input-wrap">
+                    <textarea
+                      ref={textareaRef}
+                      value={prompt}
+                      onChange={(event) => setPrompt(event.target.value)}
+                      placeholder={
+                        detail
+                          ? "Send a follow-up instruction..."
+                          : "Enter agent instructions to run on demand..."
                       }
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    className="send-button"
-                    disabled={
-                      busy ||
-                      Boolean(pending) ||
-                      (!prompt.trim() && attachments.length === 0) ||
-                      attachments.some((item) => item.uploading || Boolean(item.error))
-                    }
-                    aria-label="Run agent"
-                  >
-                    {busy ? <Loader2 className="spin" /> : <Send />}
-                  </button>
+                      maxLength={20_000}
+                      rows={1}
+                      disabled={busy || Boolean(pending)}
+                      aria-label="Agent prompt"
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          event.currentTarget.form?.requestSubmit();
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className="composer-toolbar">
+                    <button
+                      type="button"
+                      className="composer-attach-btn"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={
+                        !appConfig.allowFileUploads ||
+                        busy ||
+                        Boolean(pending) ||
+                        attachments.length >= appConfig.maxFilesPerRun
+                      }
+                      aria-label="Attach files"
+                      title={`Attach up to ${appConfig.maxFilesPerRun} files`}
+                    >
+                      <Plus />
+                    </button>
+                    <button
+                      type="submit"
+                      className="send-button"
+                      disabled={
+                        busy ||
+                        Boolean(pending) ||
+                        (!prompt.trim() && attachments.length === 0) ||
+                        attachments.some((item) => item.uploading || Boolean(item.error))
+                      }
+                      aria-label="Run agent"
+                    >
+                      {busy ? <Loader2 className="spin" /> : <ArrowUp />}
+                    </button>
+                  </div>
                 </form>
               </div>
             ) : null}

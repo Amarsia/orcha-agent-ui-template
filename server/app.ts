@@ -63,6 +63,14 @@ async function loadAllSubagentEvents(childSessionId: string) {
 
 export const app = new Hono();
 
+app.onError((error, c) => {
+  console.error("[agent-ui] Unhandled request error:", error);
+  if (c.req.path.startsWith("/api/")) {
+    return c.json({ error: "Internal server error." }, 500);
+  }
+  return c.text("Internal Server Error", 500);
+});
+
 app.get("/healthz", (c) => c.json({ ok: true }));
 
 app.post("/api/executions", async (c) => {
