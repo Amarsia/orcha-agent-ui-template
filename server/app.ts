@@ -328,8 +328,11 @@ if (process.env.NODE_ENV === "production" && existsSync(indexPath)) {
   });
   app.use("/*", async (c, next) => {
     await next();
+    if (c.req.path.startsWith("/api/") || c.req.path.startsWith("/assets/")) return;
     if (c.res.headers.get("Content-Type")?.includes("text/html")) {
       c.header("Cache-Control", "no-store");
+    } else if (c.res.ok && !c.res.headers.has("Cache-Control")) {
+      c.header("Cache-Control", "public, max-age=86400");
     }
   });
   app.use("/*", serveStatic({ root: "./dist/client" }));

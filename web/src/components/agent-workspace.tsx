@@ -699,6 +699,22 @@ function ApprovalCard({
   );
 }
 
+function BrandIcon({ src, alt }: { src: string; alt: string }) {
+  if (src === "/agent-mark.svg") {
+    return (
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" aria-hidden={!alt || undefined}>
+        <rect width="32" height="32" rx="8" fill="#18181b" />
+        <path
+          d="M9 21.5L13.5 10.5H18.5L23 21.5H19.6L18.7 19H13.3L12.4 21.5H9ZM14.2 16.4H17.8L16 11.6L14.2 16.4Z"
+          fill="#ffffff"
+        />
+        <circle cx="23.5" cy="9" r="2.2" fill="#4f46e5" />
+      </svg>
+    );
+  }
+  return <img src={src} alt={alt} decoding="sync" />;
+}
+
 function Timeline({
   steps,
   streaming,
@@ -725,7 +741,7 @@ function Timeline({
     return (
       <div className="empty-state">
         <div className="empty-mark">
-          <img src={appConfig.icon} alt={appConfig.name} />
+          <BrandIcon src={appConfig.icon} alt={appConfig.name} />
         </div>
         <h1>{appConfig.name}</h1>
         <p>{appConfig.description}</p>
@@ -1163,7 +1179,7 @@ export function AgentWorkspace() {
         <div className="brand">
           <button type="button" className="brand-home" onClick={startNew}>
             <span className="brand-mark">
-              <img src={appConfig.icon} alt={appConfig.name} />
+              <BrandIcon src={appConfig.icon} alt={appConfig.name} />
             </span>
             <span className="brand-text">
               <strong>{appConfig.name}</strong>
