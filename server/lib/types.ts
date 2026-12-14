@@ -12,6 +12,8 @@ export type { ClientToolCall, RunResult, SessionEvent, SessionHistoryItem, Sessi
 export type StreamEnvelope =
   | { type: "session"; sessionId: string }
   | { type: "snapshot"; snapshot: unknown }
+  | { type: "events"; events: SessionEvent[] }
+  | { type: "session_snapshot"; snapshot: SessionSnapshot }
   | { type: "result"; result: RunResult }
   | { type: "error"; error: string };
 

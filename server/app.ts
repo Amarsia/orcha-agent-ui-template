@@ -75,6 +75,7 @@ app.onError((error, c) => {
 app.get("/healthz", (c) => c.json({ ok: true }));
 
 app.post("/api/executions", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   try {
     const body = (await c.req.json()) as {
       prompt?: unknown;
@@ -89,16 +90,15 @@ app.post("/api/executions", async (c) => {
     if ((!prompt && attachmentIds.length === 0) || prompt.length > 20_000) {
       return Response.json(
         { error: "Provide instructions or attach a file. Instructions may not exceed 20,000 characters." },
-        { status: 400 },
+        { status: 400, headers: responseHeaders(visitor) },
       );
     }
     if (attachmentIds.length > appConfig.maxFilesPerRun) {
       return Response.json(
         { error: `Attach at most ${appConfig.maxFilesPerRun} files per run.` },
-        { status: 400 },
+        { status: 400, headers: responseHeaders(visitor) },
       );
     }
-    const visitor = resolveVisitor(c.req.raw);
     const contentItems: MessageContentInput[] = [];
     let firstFileName = "";
     for (const attachmentId of attachmentIds) {
@@ -123,9 +123,9 @@ app.post("/api/executions", async (c) => {
             appConfig.name,
           metadata: { visitorId: visitor.id },
         });
-    return executionResponse(execution, visitor.cookie);
+    return executionResponse(execution, agent, visitor);
   } catch (error) {
-    return apiError(error, "The execution could not be started.");
+    return apiError(error, "The execution could not be started.", visitor);
   }
 });
 
@@ -137,7 +137,7 @@ app.post("/api/uploads", async (c) => {
     if (!(file instanceof File)) {
       return Response.json(
         { error: "No file provided." },
-        { status: 400, headers: responseHeaders(visitor.cookie) },
+        { status: 400, headers: responseHeaders(visitor) },
       );
     }
     const upload = await saveVisitorUpload(visitor.id, file);
@@ -148,14 +148,14 @@ app.post("/api/uploads", async (c) => {
         mimeType: upload.mimeType,
         size: upload.size,
       },
-      { headers: responseHeaders(visitor.cookie) },
+      { headers: responseHeaders(visitor) },
     );
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "File upload failed." },
       {
         status: error instanceof UploadError ? error.status : 500,
-        headers: responseHeaders(visitor.cookie),
+        headers: responseHeaders(visitor),
       },
     );
   }
@@ -167,7 +167,7 @@ app.get("/api/uploads/:fileId", async (c) => {
     const fileId = c.req.param("fileId");
     const { metadata, filePath } = await resolveVisitorUpload(visitor.id, fileId);
     const bytes = await readFile(filePath);
-    const headers = responseHeaders(visitor.cookie);
+    const headers = responseHeaders(visitor);
     headers.set("Content-Type", metadata.mimeType);
     headers.set("Content-Length", String(bytes.byteLength));
     headers.set("Cache-Control", "private, max-age=3600");
@@ -177,15 +177,15 @@ app.get("/api/uploads/:fileId", async (c) => {
       { error: error instanceof Error ? error.message : "File could not be loaded." },
       {
         status: error instanceof UploadError ? error.status : 500,
-        headers: responseHeaders(visitor.cookie),
+        headers: responseHeaders(visitor),
       },
     );
   }
 });
 
 app.get("/api/sessions", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   try {
-    const visitor = resolveVisitor(c.req.raw);
     const sessions = await assistant().list({
       page: 1,
       pageSize: 100,
@@ -194,17 +194,17 @@ app.get("/api/sessions", async (c) => {
     const items = sessions.items.filter((session) => canAccessSession(session, visitor.id));
     return Response.json(
       { ...sessions, items },
-      { headers: responseHeaders(visitor.cookie) },
+      { headers: responseHeaders(visitor) },
     );
   } catch (error) {
-    return apiError(error, "Sessions could not be loaded.");
+    return apiError(error, "Sessions could not be loaded.", visitor);
   }
 });
 
 app.get("/api/sessions/:sessionId", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   try {
     const sessionId = c.req.param("sessionId");
-    const visitor = resolveVisitor(c.req.raw);
     await ownedSession(c.req.raw, sessionId, visitor.id);
     const [historyResult, events] = await Promise.all([
       loadAllHistory(sessionId),
@@ -212,45 +212,45 @@ app.get("/api/sessions/:sessionId", async (c) => {
     ]);
     return Response.json(
       { ...historyResult.snapshot, history: historyResult.items, events },
-      { headers: responseHeaders(visitor.cookie) },
+      { headers: responseHeaders(visitor) },
     );
   } catch (error) {
-    return apiError(error, "Session could not be loaded.");
+    return apiError(error, "Session could not be loaded.", visitor);
   }
 });
 
 app.get("/api/sessions/:sessionId/history", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   try {
     const sessionId = c.req.param("sessionId");
-    const visitor = resolveVisitor(c.req.raw);
     await ownedSession(c.req.raw, sessionId, visitor.id);
     const page = Math.max(1, Number(c.req.query("page")) || 1);
     const result = await assistant().history(sessionId, { page, pageSize: 100 });
-    return Response.json(result, { headers: responseHeaders(visitor.cookie) });
+    return Response.json(result, { headers: responseHeaders(visitor) });
   } catch (error) {
-    return apiError(error, "History could not be loaded.");
+    return apiError(error, "History could not be loaded.", visitor);
   }
 });
 
 app.get("/api/sessions/:sessionId/events", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   try {
     const sessionId = c.req.param("sessionId");
-    const visitor = resolveVisitor(c.req.raw);
     await ownedSession(c.req.raw, sessionId, visitor.id);
     const page = Math.max(1, Number(c.req.query("page")) || 1);
     const throughSequence = Number(c.req.query("throughSequence")) || undefined;
     const result = await assistant().events(sessionId, { page, pageSize: 100, throughSequence });
-    return Response.json(result, { headers: responseHeaders(visitor.cookie) });
+    return Response.json(result, { headers: responseHeaders(visitor) });
   } catch (error) {
-    return apiError(error, "Events could not be loaded.");
+    return apiError(error, "Events could not be loaded.", visitor);
   }
 });
 
 app.get("/api/sessions/:sessionId/subagents/:childSessionId", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   try {
     const sessionId = c.req.param("sessionId");
     const childSessionId = c.req.param("childSessionId");
-    const visitor = resolveVisitor(c.req.raw);
     await ownedSession(c.req.raw, sessionId, visitor.id);
 
     const { first, events } = await loadAllSubagentEvents(childSessionId);
@@ -260,7 +260,7 @@ app.get("/api/sessions/:sessionId/subagents/:childSessionId", async (c) => {
     if (lineage?.parentSessionId && lineage.parentSessionId !== sessionId) {
       return Response.json(
         { error: "Subagent session does not belong to this parent session." },
-        { status: 403, headers: responseHeaders(visitor.cookie) },
+        { status: 403, headers: responseHeaders(visitor) },
       );
     }
 
@@ -290,31 +290,40 @@ app.get("/api/sessions/:sessionId/subagents/:childSessionId", async (c) => {
         status: derivedStatus,
         events,
       },
-      { headers: responseHeaders(visitor.cookie) },
+      { headers: responseHeaders(visitor) },
     );
   } catch (error) {
-    return apiError(error, "Subagent session could not be loaded.");
+    return apiError(error, "Subagent session could not be loaded.", visitor);
   }
 });
 
 app.post("/api/sessions/:sessionId/tools/:callId", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   try {
     const sessionId = c.req.param("sessionId");
     const callId = c.req.param("callId");
-    const visitor = resolveVisitor(c.req.raw);
     const session = await ownedSession(c.req.raw, sessionId, visitor.id);
     const pending = session.pendingClientActions.find((item) => item.callId === callId);
-    if (!pending) return Response.json({ error: "Pending action not found." }, { status: 404 });
+    if (!pending) {
+      return Response.json(
+        { error: "Pending action not found." },
+        { status: 404, headers: responseHeaders(visitor) },
+      );
+    }
     const body = (await c.req.json()) as { output?: unknown };
     if (!body || !("output" in body)) {
-      return Response.json({ error: "Action output is required." }, { status: 400 });
+      return Response.json(
+        { error: "Action output is required." },
+        { status: 400, headers: responseHeaders(visitor) },
+      );
     }
-    const execution = assistant().resume(sessionId, {
+    const agent = assistant();
+    const execution = agent.resume(sessionId, {
       toolResults: [{ callId, output: body.output }],
     });
-    return executionResponse(execution, visitor.cookie);
+    return executionResponse(execution, agent, visitor);
   } catch (error) {
-    return apiError(error, "The action could not be resolved.");
+    return apiError(error, "The action could not be resolved.", visitor);
   }
 });
 
@@ -326,6 +335,7 @@ if (process.env.NODE_ENV === "production" && existsSync(indexPath)) {
   const renderAppHtml = (c: Context) => {
     const visitor = resolveVisitor(c.req.raw);
     if (visitor.cookie) c.header("Set-Cookie", visitor.cookie);
+    c.header("X-Orcha-Visitor-Id", visitor.token);
     c.header("Cache-Control", "no-store");
     const title = appConfig.agentLabel ? `${appConfig.name} — ${appConfig.agentLabel}` : appConfig.name;
     return c.html(

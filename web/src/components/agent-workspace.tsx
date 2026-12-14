@@ -14,6 +14,7 @@ import {
   Menu,
   PanelLeftClose,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Wrench,
@@ -43,15 +44,51 @@ import { textContent } from "@/server/lib/types";
 import { RichMarkdown } from "./rich-markdown";
 import { ThemeSelector } from "./theme-selector";
 
+const VISITOR_STORAGE_KEY = "orcha_visitor_token";
+
+function readStoredVisitorToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(VISITOR_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredVisitorToken(token: string | null) {
+  if (!token) return;
+  try {
+    window.sessionStorage.setItem(VISITOR_STORAGE_KEY, token);
+  } catch {
+    // Ignore storage errors inside restricted iframes
+  }
+}
+
+async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  const token = readStoredVisitorToken();
+  if (token && !headers.has("X-Orcha-Visitor-Id")) {
+    headers.set("X-Orcha-Visitor-Id", token);
+  }
+  const response = await fetch(input, { ...init, headers });
+  writeStoredVisitorToken(response.headers.get("x-orcha-visitor-id"));
+  return response;
+}
+
 type ListResponse = { items?: SessionSnapshot[]; error?: string };
 type ApiError = { error?: string };
-type MessageAttachment = { name: string; mimeType: string; url?: string };
+type MessageAttachment = { id?: string; name: string; mimeType: string; url?: string };
 type PendingAttachment = MessageAttachment & {
   localId: string;
-  id?: string;
   previewUrl?: string;
   uploading: boolean;
   error?: string;
+};
+
+type FailedTurn = {
+  prompt: string;
+  attachments: string[];
+  message: string;
+  timestamp: string;
 };
 
 type SubagentTab = {
@@ -90,6 +127,12 @@ type TimelineStep =
       text?: string;
       childSessionId?: string;
       metrics?: Array<{ name: string; score: number; passed: boolean }>;
+    }
+  | {
+      kind: "error";
+      id: string;
+      message: string;
+      timestamp: string;
     };
 
 function messageAttachments(content: unknown): MessageAttachment[] {
@@ -101,14 +144,18 @@ function messageAttachments(content: unknown): MessageAttachment[] {
     const segments = part.filePath.split(/[\\/]/);
     const base = segments.at(-1) || "Attachment";
     const idMatch = base.match(/^([a-zA-Z0-9_-]{32})-(.+)$/);
+    const id = idMatch ? idMatch[1] : undefined;
     const name = idMatch ? idMatch[2] : base;
-    const url = idMatch ? `/api/uploads/${encodeURIComponent(idMatch[1])}` : undefined;
-    return [{
-      name,
-      mimeType:
-        typeof part.mimeType === "string" ? part.mimeType : "application/octet-stream",
-      url,
-    }];
+    const url = id ? `/api/uploads/${encodeURIComponent(id)}` : undefined;
+    return [
+      {
+        id,
+        name,
+        mimeType:
+          typeof part.mimeType === "string" ? part.mimeType : "application/octet-stream",
+        url,
+      },
+    ];
   });
 }
 
@@ -147,6 +194,14 @@ function sessionTone(session: Pick<SessionSnapshot, "status" | "runStatus">) {
   if (session.runStatus === "waiting_for_client_action") return "waiting";
   if (session.runStatus === "failed") return "failed";
   return session.status === "completed" ? "completed" : "idle";
+}
+
+function mergeEvents(existing: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
+  if (!incoming.length) return existing;
+  const bySequence = new Map<number, SessionEvent>();
+  for (const event of existing) bySequence.set(event.sequence, event);
+  for (const event of incoming) bySequence.set(event.sequence, event);
+  return Array.from(bySequence.values()).sort((a, b) => a.sequence - b.sequence);
 }
 
 function buildStepsFromEvents(
@@ -370,6 +425,21 @@ function buildStepsFromEvents(
         timestamp: event.timestamp,
         durationMs: typeof data.durationMs === "number" ? data.durationMs : undefined,
         metrics,
+      });
+      continue;
+    }
+
+    if (event.type === "run.failed") {
+      const errObj = data.error as { message?: unknown } | undefined;
+      const message =
+        typeof errObj?.message === "string" && errObj.message.trim()
+          ? errObj.message
+          : "This run failed.";
+      steps.push({
+        kind: "error",
+        id: `err-${event.sequence}`,
+        message,
+        timestamp: event.timestamp,
       });
     }
   }
@@ -620,7 +690,7 @@ function AttachmentList({ attachments }: { attachments: MessageAttachment[] }) {
       ) : null}
       {files.length ? (
         <div className="message-files">
-          {files.map((attachment, index) => (
+          {files.map((attachment, index) =>
             attachment.url ? (
               <a
                 key={`${attachment.name}-${index}`}
@@ -637,8 +707,8 @@ function AttachmentList({ attachments }: { attachments: MessageAttachment[] }) {
                 <FileText />
                 {attachment.name}
               </span>
-            )
-          ))}
+            ),
+          )}
         </div>
       ) : null}
     </>
@@ -720,15 +790,19 @@ function Timeline({
   streaming,
   streamingAuthor,
   emptyLabel,
+  busy,
   onSelectPrompt,
   onOpenSubagent,
+  onRetry,
 }: {
   steps: TimelineStep[];
   streaming?: string;
   streamingAuthor?: string;
   emptyLabel?: string;
+  busy?: boolean;
   onSelectPrompt?: (prompt: string) => void;
   onOpenSubagent?: (childSessionId: string, agent: string) => void;
+  onRetry?: () => void;
 }) {
   if (!steps.length && !streaming) {
     if (emptyLabel) {
@@ -764,6 +838,17 @@ function Timeline({
     );
   }
 
+  let lastErrorIndex = -1;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    if (steps[i].kind === "error") {
+      lastErrorIndex = i;
+      break;
+    }
+  }
+  const hasLaterMessage =
+    lastErrorIndex >= 0 &&
+    steps.slice(lastErrorIndex + 1).some((step) => step.kind === "message" || step.kind === "activity");
+
   return (
     <div className="timeline" aria-live="polite" aria-busy={Boolean(streaming)}>
       {steps.map((step, index) => {
@@ -788,10 +873,25 @@ function Timeline({
                   <div className="message-content">
                     {step.role === "assistant" ? (
                       <RichMarkdown>{step.text}</RichMarkdown>
-                    ) : <p>{step.text}</p>}
+                    ) : (
+                      <p>{step.text}</p>
+                    )}
                   </div>
                 ) : null}
               </article>
+            ) : step.kind === "error" ? (
+              <div className="message-error" role="alert">
+                <div className="message-error-body">
+                  <AlertCircle />
+                  <span>{step.message}</span>
+                </div>
+                {onRetry && !busy && index === lastErrorIndex && !hasLaterMessage && !streaming ? (
+                  <button type="button" className="retry-button" onClick={onRetry}>
+                    <RotateCcw />
+                    <span>Retry</span>
+                  </button>
+                ) : null}
+              </div>
             ) : (
               <StepRow step={step} onOpenSubagent={onOpenSubagent} />
             )}
@@ -858,9 +958,10 @@ export function AgentWorkspace() {
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [streaming, setStreaming] = useState("");
+  const [pendingUserStep, setPendingUserStep] = useState<Extract<TimelineStep, { kind: "message" }>>();
+  const [failedTurn, setFailedTurn] = useState<FailedTurn>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [runningSessionId, setRunningSessionId] = useState<string>();
   const [error, setError] = useState<string>();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -877,7 +978,7 @@ export function AgentWorkspace() {
   }, [prompt]);
 
   const refreshSessions = useCallback(async () => {
-    const response = await fetch("/api/sessions?pageSize=40", { cache: "no-store" });
+    const response = await apiFetch("/api/sessions?pageSize=40", { cache: "no-store" });
     const data = (await response.json().catch(() => ({}))) as ListResponse;
     if (!response.ok) throw new Error(data.error || "Sessions could not be loaded.");
     setSessions(data.items ?? []);
@@ -886,12 +987,14 @@ export function AgentWorkspace() {
   const openSession = useCallback(async (sessionId: string) => {
     setLoading(true);
     setError(undefined);
+    setFailedTurn(undefined);
+    setPendingUserStep(undefined);
     setSidebarOpen(false);
     setSubagentTabs([]);
     setActiveTabId("main");
     setSubagentData({});
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
         cache: "no-store",
       });
       const data = (await response.json().catch(() => ({}))) as SessionDetail & ApiError;
@@ -906,7 +1009,7 @@ export function AgentWorkspace() {
   }, []);
 
   const loadSubagent = useCallback(async (parentSessionId: string, childSessionId: string) => {
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/sessions/${encodeURIComponent(parentSessionId)}/subagents/${encodeURIComponent(childSessionId)}`,
       { cache: "no-store" },
     ).catch(() => undefined);
@@ -954,82 +1057,189 @@ export function AgentWorkspace() {
       return;
     }
     endRef.current?.scrollIntoView({ behavior: busy ? "smooth" : "auto" });
-  }, [busy, detail, streaming, activeTabId]);
-
-  useEffect(() => {
-    if (!busy || !runningSessionId) return;
-    let stopped = false;
-    const refreshActiveRun = async () => {
-      const response = await fetch(
-        `/api/sessions/${encodeURIComponent(runningSessionId)}`,
-        { cache: "no-store" },
-      ).catch(() => undefined);
-      if (!response?.ok || stopped) return;
-      const nextDetail = (await response.json()) as SessionDetail;
-      if (!stopped) setDetail(nextDetail);
-    };
-    void refreshActiveRun();
-    const interval = window.setInterval(() => void refreshActiveRun(), 700);
-    return () => {
-      stopped = true;
-      window.clearInterval(interval);
-    };
-  }, [busy, runningSessionId]);
+  }, [busy, detail, pendingUserStep, failedTurn, streaming, activeTabId]);
 
   useEffect(() => {
     if (!busy || !detail?.sessionId || activeTabId === "main") return;
     const interval = window.setInterval(() => {
       void loadSubagent(detail.sessionId, activeTabId);
-    }, 700);
+    }, 1000);
     return () => window.clearInterval(interval);
   }, [activeTabId, busy, detail?.sessionId, loadSubagent]);
 
-  const handleEnvelope = (event: StreamEnvelope) => {
-    if (event.type === "session") {
-      setRunningSessionId(event.sessionId);
-      window.history.replaceState(null, "", `/?session=${encodeURIComponent(event.sessionId)}`);
-      setDetail((current) => (current ? { ...current, sessionId: event.sessionId } : current));
-    }
-    if (event.type === "snapshot" && typeof event.snapshot === "object" && event.snapshot) {
-      const snapshot = event.snapshot as { status?: string; output?: unknown };
-      if (snapshot.status === "streaming") setStreaming(outputText(snapshot.output));
-    }
-    if (event.type === "result") {
-      const result = event.result as RunResult;
-      if (result.status === "failed") throw new Error(result.error.message);
-      if ("output" in result && result.output !== undefined) setStreaming(outputText(result.output));
-    }
-    if (event.type === "error") throw new Error(event.error);
-  };
-
-  const execute = async (url: string, body: unknown, isNewSession = false) => {
+  const execute = async (
+    url: string,
+    body: unknown,
+    options?: {
+      isNewSession?: boolean;
+      retryMeta?: { prompt: string; attachments: string[]; previewAttachments?: MessageAttachment[] };
+    },
+  ) => {
+    const isNewSession = options?.isNewSession ?? false;
     setBusy(true);
     setError(undefined);
+    setFailedTurn(undefined);
     setStreaming("");
+
+    if (options?.retryMeta) {
+      setPendingUserStep({
+        kind: "message",
+        id: `pending-user-${Date.now()}`,
+        role: "user",
+        text: options.retryMeta.prompt,
+        timestamp: new Date().toISOString(),
+        attachments: options.retryMeta.previewAttachments ?? [],
+      });
+    }
+
     if (isNewSession) {
       setDetail(undefined);
       setSubagentTabs([]);
       setActiveTabId("main");
       setSubagentData({});
     }
-    let sessionId = isNewSession ? undefined : detail?.sessionId;
+
+    const baseUserSeq = isNewSession
+      ? 0
+      : Math.max(0, ...(detail?.events ?? []).map((event) => event.sequence));
+    let streamError: string | undefined;
+
     try {
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+
       await consumeStream(response, (event) => {
-        if (event.type === "session") sessionId = event.sessionId;
-        handleEnvelope(event);
+        if (event.type === "session") {
+          window.history.replaceState(null, "", `/?session=${encodeURIComponent(event.sessionId)}`);
+          const now = new Date().toISOString();
+          setDetail((current) =>
+            current
+              ? { ...current, sessionId: event.sessionId, runStatus: "running", updatedAt: now }
+              : {
+                  sessionId: event.sessionId,
+                  agent: appConfig.name,
+                  name: options?.retryMeta?.prompt.slice(0, 64) || appConfig.name,
+                  status: "active",
+                  runStatus: "running",
+                  createdAt: now,
+                  updatedAt: now,
+                  metadata: {},
+                  pendingClientActions: [],
+                  history: [],
+                  events: [],
+                },
+          );
+          setSessions((current) =>
+            current.some((item) => item.sessionId === event.sessionId)
+              ? current
+              : [
+                  {
+                    sessionId: event.sessionId,
+                    agent: appConfig.name,
+                    name: options?.retryMeta?.prompt.slice(0, 64) || appConfig.name,
+                    status: "active",
+                    runStatus: "running",
+                    createdAt: now,
+                    updatedAt: now,
+                    metadata: {},
+                    pendingClientActions: [],
+                  },
+                  ...current,
+                ],
+          );
+        }
+
+        if (event.type === "snapshot" && typeof event.snapshot === "object" && event.snapshot) {
+          const snapshot = event.snapshot as { status?: string; output?: unknown };
+          if (snapshot.status === "streaming") setStreaming(outputText(snapshot.output));
+        }
+
+        if (event.type === "events" && event.events.length > 0) {
+          const persistedNewUser = event.events.some(
+            (item) =>
+              item.sequence > baseUserSeq &&
+              item.type === "message.created" &&
+              (item.data as { role?: unknown } | undefined)?.role === "user",
+          );
+          if (persistedNewUser) setPendingUserStep(undefined);
+
+          setDetail((current) => {
+            if (!current) return current;
+            return { ...current, events: mergeEvents(current.events, event.events) };
+          });
+        }
+
+        if (event.type === "session_snapshot") {
+          setDetail((current) =>
+            current
+              ? { ...current, ...event.snapshot }
+              : { ...event.snapshot, history: [], events: [] },
+          );
+          setSessions((current) => {
+            const exists = current.some((item) => item.sessionId === event.snapshot.sessionId);
+            if (!exists) return [event.snapshot, ...current];
+            return current.map((item) =>
+              item.sessionId === event.snapshot.sessionId ? event.snapshot : item,
+            );
+          });
+        }
+
+        if (event.type === "result") {
+          const result = event.result as RunResult;
+          if (result.status === "failed") {
+            streamError = result.error.message;
+          } else if ("output" in result && result.output !== undefined) {
+            setStreaming(outputText(result.output));
+          }
+          setDetail((current) =>
+            current
+              ? {
+                  ...current,
+                  status: result.status === "completed" ? "completed" : current.status,
+                  runStatus: result.status,
+                  usage: "usage" in result && result.usage ? result.usage : current.usage,
+                  pendingClientActions:
+                    result.status === "waiting_for_client_action" ? result.clientToolCalls : [],
+                }
+              : current,
+          );
+        }
+
+        if (event.type === "error") {
+          streamError = event.error;
+        }
       });
-      if (sessionId) await openSession(sessionId);
-      await refreshSessions();
+
+      if (streamError) {
+        if (options?.retryMeta) {
+          setFailedTurn({
+            prompt: options.retryMeta.prompt,
+            attachments: options.retryMeta.attachments,
+            message: streamError,
+            timestamp: new Date().toISOString(),
+          });
+        } else {
+          setError(streamError);
+        }
+      }
+      void refreshSessions().catch(() => undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Execution failed.");
+      const message = cause instanceof Error ? cause.message : "Execution failed.";
+      if (options?.retryMeta) {
+        setFailedTurn({
+          prompt: options.retryMeta.prompt,
+          attachments: options.retryMeta.attachments,
+          message,
+          timestamp: new Date().toISOString(),
+        });
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
-      setRunningSessionId(undefined);
       setStreaming("");
     }
   };
@@ -1057,7 +1267,7 @@ export function AgentWorkspace() {
       try {
         const formData = new FormData();
         formData.append("file", file);
-        const response = await fetch("/api/uploads", { method: "POST", body: formData });
+        const response = await apiFetch("/api/uploads", { method: "POST", body: formData });
         const uploaded = (await response.json().catch(() => ({}))) as {
           id?: string;
           name?: string;
@@ -1097,29 +1307,59 @@ export function AgentWorkspace() {
     }
   };
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const value = prompt.trim();
-    const uploadedIds = attachments.flatMap((item) => (item.id ? [item.id] : []));
-    if (
-      busy ||
-      (!value && uploadedIds.length === 0) ||
-      attachments.some((item) => item.uploading || item.error)
-    ) {
-      return;
-    }
+  const submitPrompt = (
+    rawPrompt: string,
+    attachmentIds: string[],
+    previewAttachments: MessageAttachment[] = [],
+  ) => {
+    const value = rawPrompt.trim();
+    if (busy || (!value && attachmentIds.length === 0)) return;
     setPrompt("");
     setAttachments([]);
     setActiveTabId("main");
-    void execute("/api/executions", {
-      prompt: value,
-      sessionId: detail?.sessionId,
-      attachments: uploadedIds,
-    });
+    void execute(
+      "/api/executions",
+      {
+        prompt: value,
+        sessionId: detail?.sessionId,
+        attachments: attachmentIds,
+      },
+      {
+        isNewSession: !detail?.sessionId,
+        retryMeta: {
+          prompt: value,
+          attachments: attachmentIds,
+          previewAttachments,
+        },
+      },
+    );
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const uploaded = attachments.filter((item) => item.id);
+    if (
+      attachments.some((item) => item.uploading || item.error) ||
+      (!prompt.trim() && uploaded.length === 0)
+    ) {
+      return;
+    }
+    submitPrompt(
+      prompt,
+      uploaded.map((item) => item.id!),
+      uploaded.map((item) => ({
+        id: item.id,
+        name: item.name,
+        mimeType: item.mimeType,
+        url: item.previewUrl || item.url,
+      })),
+    );
   };
 
   const startNew = () => {
     setDetail(undefined);
+    setPendingUserStep(undefined);
+    setFailedTurn(undefined);
     setSubagentTabs([]);
     setActiveTabId("main");
     setSubagentData({});
@@ -1131,13 +1371,84 @@ export function AgentWorkspace() {
     window.history.replaceState(null, "", "/");
   };
 
-  const mainSteps = useMemo(() => buildTimeline(detail), [detail]);
+  const baseSteps = useMemo(() => buildTimeline(detail), [detail]);
+
+  const mainSteps = useMemo(() => {
+    const next = [...baseSteps];
+    if (pendingUserStep) {
+      next.push(pendingUserStep);
+    }
+    if (failedTurn) {
+      const last = next.at(-1);
+      if (last?.kind !== "error") {
+        next.push({
+          kind: "error",
+          id: `failed-turn-${failedTurn.timestamp}`,
+          message: failedTurn.message,
+          timestamp: failedTurn.timestamp,
+        });
+      }
+    }
+    return next;
+  }, [baseSteps, pendingUserStep, failedTurn]);
+
+  const handleRetry = () => {
+    if (busy) return;
+    if (failedTurn) {
+      setPendingUserStep(undefined);
+      setFailedTurn(undefined);
+      void execute(
+        "/api/executions",
+        {
+          prompt: failedTurn.prompt,
+          sessionId: detail?.sessionId,
+          attachments: failedTurn.attachments,
+        },
+        {
+          isNewSession: !detail?.sessionId,
+          retryMeta: {
+            prompt: failedTurn.prompt,
+            attachments: failedTurn.attachments,
+          },
+        },
+      );
+      return;
+    }
+
+    const lastUserMessage = [...baseSteps]
+      .reverse()
+      .find((step): step is Extract<TimelineStep, { kind: "message" }> => step.kind === "message" && step.role === "user");
+    if (!lastUserMessage) return;
+
+    const retryAttachmentIds = lastUserMessage.attachments.flatMap((item) =>
+      item.id ? [item.id] : [],
+    );
+    void execute(
+      "/api/executions",
+      {
+        prompt: lastUserMessage.text,
+        sessionId: detail?.sessionId,
+        attachments: retryAttachmentIds,
+      },
+      {
+        isNewSession: !detail?.sessionId,
+        retryMeta: {
+          prompt: lastUserMessage.text,
+          attachments: retryAttachmentIds,
+          previewAttachments: lastUserMessage.attachments,
+        },
+      },
+    );
+  };
 
   const unpersistedStreaming = useMemo(() => {
     if (!streaming) return "";
     const lastAssistantText = [...mainSteps]
       .reverse()
-      .find((step) => step.kind === "message" && step.role === "assistant")?.text;
+      .find(
+        (step): step is Extract<TimelineStep, { kind: "message" }> =>
+          step.kind === "message" && step.role === "assistant",
+      )?.text;
     if (!lastAssistantText) return streaming;
     if (streaming === lastAssistantText) return "";
     if (streaming.startsWith(lastAssistantText)) {
@@ -1197,7 +1508,9 @@ export function AgentWorkspace() {
         </div>
 
         <div className="sidebar-controls">
-          <span className="sidebar-title"><History /> History</span>
+          <span className="sidebar-title">
+            <History /> History
+          </span>
           <button
             type="button"
             className="new-run-btn"
@@ -1211,21 +1524,25 @@ export function AgentWorkspace() {
 
         <div className="sidebar-scroll">
           <nav aria-label="Runs" className="session-list">
-            {sessions.length ? sessions.map((session) => (
-              <button
-                key={session.sessionId}
-                type="button"
-                className="session-row"
-                data-active={detail?.sessionId === session.sessionId || undefined}
-                onClick={() => void openSession(session.sessionId)}
-              >
-                <i className="status-dot" data-tone={sessionTone(session)} />
-                <span className="session-meta">
-                  <strong>{session.name || "Untitled run"}</strong>
-                  <span className="session-sub">{relativeTime(session.updatedAt)}</span>
-                </span>
-              </button>
-            )) : <p className="muted-note">No runs yet. Enter instructions to start one.</p>}
+            {sessions.length ? (
+              sessions.map((session) => (
+                <button
+                  key={session.sessionId}
+                  type="button"
+                  className="session-row"
+                  data-active={detail?.sessionId === session.sessionId || undefined}
+                  onClick={() => void openSession(session.sessionId)}
+                >
+                  <i className="status-dot" data-tone={sessionTone(session)} />
+                  <span className="session-meta">
+                    <strong>{session.name || "Untitled run"}</strong>
+                    <span className="session-sub">{relativeTime(session.updatedAt)}</span>
+                  </span>
+                </button>
+              ))
+            ) : (
+              <p className="muted-note">No runs yet. Enter instructions to start one.</p>
+            )}
           </nav>
         </div>
 
@@ -1288,7 +1605,9 @@ export function AgentWorkspace() {
               <ArrowLeft />
               <span>Back to {appConfig.name}</span>
             </button>
-            <span className="subagent-nav-sep" aria-hidden="true">/</span>
+            <span className="subagent-nav-sep" aria-hidden="true">
+              /
+            </span>
             <span className="subagent-nav-title">
               <GitBranch />
               <strong>{activeSubagentTab.agent}</strong>
@@ -1323,8 +1642,10 @@ export function AgentWorkspace() {
                 <Timeline
                   steps={mainSteps}
                   streaming={unpersistedStreaming}
-                  onSelectPrompt={(value) => setPrompt(value)}
+                  busy={busy}
+                  onSelectPrompt={(value) => submitPrompt(value, [])}
                   onOpenSubagent={openSubagentTab}
+                  onRetry={handleRetry}
                 />
               )}
 

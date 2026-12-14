@@ -1,5 +1,6 @@
 import type { AgentRuntime, SessionSnapshot } from "orchajs";
 import { orcha } from "@/orcha";
+import { responseHeaders, type VisitorIdentity } from "@/server/lib/visitor";
 
 export class ConfigurationError extends Error {}
 
@@ -39,11 +40,14 @@ export async function ownedSession(
   return session;
 }
 
-export function apiError(error: unknown, fallback: string) {
+export function apiError(error: unknown, fallback: string, visitor?: VisitorIdentity | string) {
   const configuration = error instanceof ConfigurationError;
   const missing = error instanceof Error && error.message === "Session not found.";
   return Response.json(
     { error: configuration || missing ? error.message : fallback },
-    { status: configuration ? 503 : missing ? 404 : 500 },
+    {
+      status: configuration ? 503 : missing ? 404 : 500,
+      headers: responseHeaders(visitor),
+    },
   );
 }
