@@ -1,8 +1,8 @@
 {
   "name": "Researcher",
   "description": "Investigates technical options, trade-offs, edge cases, and structured findings for the main planning agent.",
-  "provider": "openai",
-  "model": "gpt-6.2-sol",
+  "provider": "anthropic",
+  "model": "claude-sonnet-5-5",
   "region": "provider_managed",
   "maxTokens": 4096,
   "outputType": "text"
