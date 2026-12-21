@@ -13,8 +13,8 @@ export type AppConfig = {
 };
 
 export const appConfig = {
-  name: "Atlas",
-  description: "A compact workspace for building, running, and inspecting durable Orcha agents.",
+  name: "Orcha Agent",
+  description: "A workspace for building, running, and inspecting durable Orcha agents.",
   agentLabel: "Orcha Agent",
   icon: "/agent-mark.svg",
   accent: "#D97757",

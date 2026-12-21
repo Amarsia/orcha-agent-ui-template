@@ -1,5 +1,5 @@
 {
-  "name": "Atlas",
+  "name": "Orcha Agent",
   "description": "A practical planning agent that explains its work and uses actions when useful.",
   "provider": "anthropic",
   "model": "claude-sonnet-5-5",
