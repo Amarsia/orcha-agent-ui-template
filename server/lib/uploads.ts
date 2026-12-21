@@ -16,8 +16,8 @@ async function sweepExpiredUploads() {
   if (now - lastSweepAt < SWEEP_INTERVAL_MS) return;
   lastSweepAt = now;
   try {
-    const visitorDirs = await readdir(UPLOADS_ROOT, { withFileTypes: true });
-    for (const dirEntry of visitorDirs) {
+    const deviceDirs = await readdir(UPLOADS_ROOT, { withFileTypes: true });
+    for (const dirEntry of deviceDirs) {
       if (!dirEntry.isDirectory()) continue;
       const dirPath = path.join(UPLOADS_ROOT, dirEntry.name);
       const files = await readdir(dirPath, { withFileTypes: true });
@@ -66,7 +66,7 @@ const MIME_TO_EXT = Object.fromEntries(
 
 export type StoredUpload = {
   id: string;
-  visitorId: string;
+  deviceId: string;
   name: string;
   mimeType: string;
   fileName: string;
@@ -82,11 +82,11 @@ export class UploadError extends Error {
   }
 }
 
-function visitorDirectory(visitorId: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(visitorId)) {
-    throw new UploadError("Invalid visitor session.");
+function deviceDirectory(deviceId: string) {
+  if (!/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(deviceId)) {
+    throw new UploadError("Invalid device session.");
   }
-  return path.join(UPLOADS_ROOT, visitorId);
+  return path.join(UPLOADS_ROOT, deviceId);
 }
 
 function sanitizeName(name: string) {
@@ -107,7 +107,7 @@ function resolveFileType(file: File) {
   );
 }
 
-export async function saveVisitorUpload(visitorId: string, file: File): Promise<StoredUpload> {
+export async function saveDeviceUpload(deviceId: string, file: File): Promise<StoredUpload> {
   if (!appConfig.allowFileUploads) throw new UploadError("File uploads are disabled.", 403);
   if (file.size <= 0) throw new UploadError("Cannot upload an empty file.");
   if (file.size > appConfig.maxFileSizeMb * 1024 * 1024) {
@@ -118,11 +118,11 @@ export async function saveVisitorUpload(visitorId: string, file: File): Promise<
   const id = randomUUID().replaceAll("-", "");
   const originalName = sanitizeName(file.name);
   const fileName = `${id}-${originalName || `attachment${extension}`}`;
-  const directory = visitorDirectory(visitorId);
+  const directory = deviceDirectory(deviceId);
   const bytes = Buffer.from(await file.arrayBuffer());
   const metadata: StoredUpload = {
     id,
-    visitorId,
+    deviceId,
     name: originalName,
     mimeType,
     fileName,
@@ -138,9 +138,9 @@ export async function saveVisitorUpload(visitorId: string, file: File): Promise<
   return metadata;
 }
 
-export async function resolveVisitorUpload(visitorId: string, fileId: string) {
+export async function resolveDeviceUpload(deviceId: string, fileId: string) {
   if (!FILE_ID_PATTERN.test(fileId)) throw new UploadError("Invalid attachment ID.");
-  const directory = visitorDirectory(visitorId);
+  const directory = deviceDirectory(deviceId);
   let metadata: StoredUpload;
   try {
     metadata = JSON.parse(
@@ -149,7 +149,7 @@ export async function resolveVisitorUpload(visitorId: string, fileId: string) {
   } catch {
     throw new UploadError("Attachment not found.", 404);
   }
-  if (metadata.visitorId !== visitorId) throw new UploadError("Attachment not found.", 404);
+  if (metadata.deviceId !== deviceId) throw new UploadError("Attachment not found.", 404);
 
   const filePath = path.join(directory, path.basename(metadata.fileName));
   try {

@@ -1,5 +1,4 @@
 import type { AgentRuntime, Execution, SessionEvent } from "orchajs";
-import { responseHeaders, type VisitorIdentity } from "@/server/lib/visitor";
 
 const encoder = new TextEncoder();
 
@@ -25,11 +24,7 @@ async function readEventsAfter(
   return events.filter((event) => event.sequence > afterSequence);
 }
 
-export function executionResponse(
-  execution: Execution,
-  agent: AgentRuntime,
-  visitor?: VisitorIdentity | string,
-) {
+export function executionResponse(execution: Execution, agent: AgentRuntime) {
   let closed = false;
   let lastSequence = 0;
 
@@ -90,10 +85,12 @@ export function executionResponse(
     },
   });
 
-  const headers = responseHeaders(visitor);
-  headers.set("Content-Type", "application/x-ndjson; charset=utf-8");
-  headers.set("Cache-Control", "no-cache, no-store, no-transform");
-  headers.set("X-Accel-Buffering", "no");
-  headers.set("Connection", "keep-alive");
+  const headers = new Headers({
+    "Content-Type": "application/x-ndjson; charset=utf-8",
+    "Cache-Control": "no-cache, no-store, no-transform",
+    "X-Accel-Buffering": "no",
+    "X-Content-Type-Options": "nosniff",
+    Connection: "keep-alive",
+  });
   return new Response(stream, { headers });
 }

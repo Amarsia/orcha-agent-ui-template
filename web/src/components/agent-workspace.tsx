@@ -44,34 +44,33 @@ import { textContent } from "@/server/lib/types";
 import { RichMarkdown } from "./rich-markdown";
 import { ThemeSelector } from "./theme-selector";
 
-const VISITOR_STORAGE_KEY = "orcha_visitor_token";
+const DEVICE_ID_STORAGE_KEY = "orcha_device_id";
+const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let fallbackDeviceId: string | undefined;
 
-function readStoredVisitorToken(): string | null {
+/** Stable per-browser identifier. Sent as `X-Device-Id`; the server scopes sessions and uploads to it. */
+function getDeviceId(): string {
   try {
-    return window.sessionStorage.getItem(VISITOR_STORAGE_KEY);
+    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (stored && DEVICE_ID_PATTERN.test(stored)) return stored;
+    const created = crypto.randomUUID();
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
   } catch {
-    return null;
+    // Storage is blocked (for example in a restricted iframe): keep one ID for this page load.
+    fallbackDeviceId ??= crypto.randomUUID();
+    return fallbackDeviceId;
   }
 }
 
-function writeStoredVisitorToken(token: string | null) {
-  if (!token) return;
-  try {
-    window.sessionStorage.setItem(VISITOR_STORAGE_KEY, token);
-  } catch {
-    // Ignore storage errors inside restricted iframes
-  }
+function uploadUrl(fileId: string): string {
+  return `/api/uploads/${encodeURIComponent(fileId)}?deviceId=${encodeURIComponent(getDeviceId())}`;
 }
 
 async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  const token = readStoredVisitorToken();
-  if (token && !headers.has("X-Orcha-Visitor-Id")) {
-    headers.set("X-Orcha-Visitor-Id", token);
-  }
-  const response = await fetch(input, { ...init, headers });
-  writeStoredVisitorToken(response.headers.get("x-orcha-visitor-id"));
-  return response;
+  headers.set("X-Device-Id", getDeviceId());
+  return fetch(input, { ...init, headers });
 }
 
 type ListResponse = { items?: SessionSnapshot[]; error?: string };
@@ -146,7 +145,7 @@ function messageAttachments(content: unknown): MessageAttachment[] {
     const idMatch = base.match(/^([a-zA-Z0-9_-]{32})-(.+)$/);
     const id = idMatch ? idMatch[1] : undefined;
     const name = idMatch ? idMatch[2] : base;
-    const url = id ? `/api/uploads/${encodeURIComponent(id)}` : undefined;
+    const url = id ? uploadUrl(id) : undefined;
     return [
       {
         id,
@@ -1285,7 +1284,7 @@ export function AgentWorkspace() {
                   id: uploaded.id,
                   name: uploaded.name || item.name,
                   mimeType: uploaded.mimeType || item.mimeType,
-                  url: `/api/uploads/${encodeURIComponent(uploaded.id!)}`,
+                  url: uploadUrl(uploaded.id!),
                   uploading: false,
                 }
               : item,

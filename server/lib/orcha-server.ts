@@ -1,6 +1,6 @@
 import type { AgentRuntime, SessionSnapshot } from "orchajs";
 import { orcha } from "@/orcha";
-import { responseHeaders, type VisitorIdentity } from "@/server/lib/visitor";
+import { apiJson } from "@/server/lib/device";
 
 export class ConfigurationError extends Error {}
 
@@ -25,29 +25,21 @@ export function assistant(): AgentRuntime {
   return agent;
 }
 
-export function canAccessSession(session: SessionSnapshot, visitorId: string): boolean {
-  return session.metadata.visitorId === visitorId;
+export function canAccessSession(session: SessionSnapshot, deviceId: string): boolean {
+  return session.metadata.deviceId === deviceId;
 }
 
-export async function ownedSession(
-  _request: Request,
-  sessionId: string,
-  visitorId: string,
-): Promise<SessionSnapshot> {
+export async function ownedSession(sessionId: string, deviceId: string): Promise<SessionSnapshot> {
   if (!/^ses_[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error("Session not found.");
   const session = await assistant().get(sessionId);
-  if (!canAccessSession(session, visitorId)) throw new Error("Session not found.");
+  if (!canAccessSession(session, deviceId)) throw new Error("Session not found.");
   return session;
 }
 
-export function apiError(error: unknown, fallback: string, visitor?: VisitorIdentity | string) {
-  const configuration = error instanceof ConfigurationError;
-  const missing = error instanceof Error && error.message === "Session not found.";
-  return Response.json(
-    { error: configuration || missing ? error.message : fallback },
-    {
-      status: configuration ? 503 : missing ? 404 : 500,
-      headers: responseHeaders(visitor),
-    },
-  );
+export function apiError(error: unknown, fallback: string): Response {
+  if (error instanceof ConfigurationError) return apiJson({ error: error.message }, 503);
+  if (error instanceof Error && error.message === "Session not found.") {
+    return apiJson({ error: error.message }, 404);
+  }
+  return apiJson({ error: fallback }, 500);
 }

@@ -17,7 +17,7 @@ A full-stack **Hono + Vite (React SPA)** workspace for building, running, and in
 - **Fast builds & sub-second cold starts** — Vite bundles the React SPA into `dist/client/` and `esbuild` + `orchajs/esbuild` bundles the Hono server + Orcha runtime into a single `dist/server.mjs` (~5–10s builds, slim container with zero `node_modules` at runtime).
 - **`npm run dev` and go** — Install dependencies, drop an `AMARSIA_PROJECT_KEY` (or your own provider key) into `.env`, and run `npm run dev` for a complete, working agent workspace in under a minute.
 - **Filesystem-convention agents** — Prompts, actions, subagents, skills, and tests live under `orcha/`. Swap providers/models or add new tools without touching the UI or streaming plumbing.
-- **Production-ready from day one** — Ships with HttpOnly visitor isolation, local/cloud session persistence, validated JSON Schema actions, and a multi-stage `Dockerfile` for Cloud Run / container hosting.
+- **Production-ready from day one** — Ships with device-scoped session isolation (`X-Device-Id`), local/cloud session persistence, validated JSON Schema actions, and a multi-stage `Dockerfile` for Cloud Run / container hosting.
 
 ---
 
@@ -27,7 +27,7 @@ A full-stack **Hono + Vite (React SPA)** workspace for building, running, and in
 - **Subagent delegation & inspector** — `Atlas` can delegate research tasks to the `researcher` subagent (`orcha/researcher/`) and lets you drill into the child session's full event timeline with breadcrumb navigation.
 - **Interactive client actions** — `request_approval` pauses the durable run (`waiting_for_client_action`), renders an inline approval form in the UI, and resumes the exact paused run once resolved.
 - **Built-in local actions** — Validated JSON Schema tools under `orcha/assistant/actions/` (`create_checklist`, `prioritize_tasks`, `build_risk_register`, `calculate_metrics`).
-- **Image & document uploads** — Attach images, PDFs, Markdown, CSV, JSON, Word, or Excel files from the composer with inline image thumbnails and visitor-scoped serving (`/api/uploads/:fileId`).
+- **Image & document uploads** — Attach images, PDFs, Markdown, CSV, JSON, Word, or Excel files from the composer with inline image thumbnails and device-scoped serving (`/api/uploads/:fileId`).
 - **Rich Markdown + compact step trace** — Renders GitHub-flavored Markdown alongside expandable steps for reasoning, tool calls (`Input` / `Output` / duration), skills, evaluations, and subagent runs.
 - **Light, Cursor-style dark, and system themes** — Controlled via a lightweight `ThemeProvider` and `web/src/styles.css`.
 
@@ -40,7 +40,7 @@ A full-stack **Hono + Vite (React SPA)** workspace for building, running, and in
    - `orcha/assistant/` defines the primary `Atlas` agent (`index.json`, `instructions.md`, `actions/`, and `tests/`).
    - `orcha/researcher/` defines a private subagent registered under `assistant.subagents`.
 2. **Server-side execution (`server/app.ts`)**
-   - Resolves the private `HttpOnly` visitor identity cookie (`server/lib/visitor.ts`).
+   - Reads the per-browser `X-Device-Id` header (`server/lib/device.ts`) and scopes sessions and uploads to it.
    - Converts uploaded attachment IDs into Orcha file content items (`{ type: "file", filePath, mimeType }`).
    - Calls `assistant.run(...)` for new sessions or `assistant.resume(sessionId, ...)` for follow-up turns, streaming snapshots and canonical events over NDJSON.
    - Serves `dist/client/` statically in production with SPA fallback.
@@ -136,9 +136,9 @@ npm run agent:test
 | --- | --- | --- |
 | `/healthz` | `GET` | Health check endpoint returning `{ ok: true }`. |
 | `/api/executions` | `POST` | Starts or resumes an agent run and streams NDJSON snapshots. |
-| `/api/uploads` | `POST` | Validates and stores a visitor-scoped attachment under `.orcha/uploads/<visitorId>/`. |
-| `/api/uploads/:fileId` | `GET` | Serves a visitor-owned attachment for image previews and downloads. |
-| `/api/sessions` | `GET` | Lists durable sessions owned by the current browser visitor. |
+| `/api/uploads` | `POST` | Validates and stores a device-scoped attachment under `.orcha/uploads/<deviceId>/`. |
+| `/api/uploads/:fileId` | `GET` | Serves a device-owned attachment for image previews and downloads. Takes a `deviceId` query parameter because `<img>` and `<a>` cannot send headers. |
+| `/api/sessions` | `GET` | Lists durable sessions owned by the current device. |
 | `/api/sessions/:sessionId` | `GET` | Loads projected session details, history, and canonical events. |
 | `/api/sessions/:sessionId/history` | `GET` | Loads paginated projected history. |
 | `/api/sessions/:sessionId/events` | `GET` | Loads stable paginated canonical events. |
@@ -159,10 +159,10 @@ orcha/
 scripts/
   build-server.mjs      esbuild + orchajs/esbuild bundler emitting dist/server.mjs
 server/
-  app.ts                Hono API routes, visitor middleware, and dist/client static serving
+  app.ts                Hono API routes, device checks, and dist/client static serving
   env.ts                Loads .env.local / .env before Orcha initialization
   index.ts              Node HTTP server entrypoint
-  lib/                  Orcha runtime accessor, NDJSON stream, uploads, types, visitor cookies
+  lib/                  Orcha runtime accessor, NDJSON stream, uploads, types, device helpers
 web/
   index.html            SPA shell with pre-paint theme script
   public/               Static public assets (agent-mark.svg)
