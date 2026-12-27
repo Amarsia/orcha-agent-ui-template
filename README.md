@@ -24,7 +24,7 @@ A full-stack **Hono + Vite (React SPA)** workspace for building, running, and in
 ## What's Included
 
 - **On-demand agent workspace** — Streaming NDJSON runs, collapsible sidebar, durable per-browser session history, and deep-linked sessions (`/?session=...`).
-- **Subagent delegation & inspector** — `Atlas` can delegate research tasks to the `researcher` subagent (`orcha/researcher/`) and lets you drill into the child session's full event timeline with breadcrumb navigation.
+- **Subagent delegation & inspector** — `Orcha Agent` can delegate research tasks to the `researcher` subagent (`orcha/researcher/`) and lets you drill into the child session's full event timeline with breadcrumb navigation.
 - **Interactive client actions** — `request_approval` pauses the durable run (`waiting_for_client_action`), renders an inline approval form in the UI, and resumes the exact paused run once resolved.
 - **Built-in local actions** — Validated JSON Schema tools under `orcha/assistant/actions/` (`create_checklist`, `prioritize_tasks`, `build_risk_register`, `calculate_metrics`).
 - **Image & document uploads** — Attach images, PDFs, Markdown, CSV, JSON, Word, or Excel files from the composer with inline image thumbnails and device-scoped serving (`/api/uploads/:fileId`).
@@ -37,7 +37,7 @@ A full-stack **Hono + Vite (React SPA)** workspace for building, running, and in
 
 1. **Filesystem-convention agents (`orcha/`)**
    - `orcha/index.ts` initializes OrchaJS with **Amarsia AI Gateway** + cloud session storage when `AMARSIA_PROJECT_KEY` is set, or direct provider keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`) as fallback.
-   - `orcha/assistant/` defines the primary `Atlas` agent (`index.json`, `instructions.md`, `actions/`, and `tests/`).
+   - `orcha/assistant/` defines the primary `Orcha Agent` (`index.json`, `instructions.md`, `actions/`, and `tests/`).
    - `orcha/researcher/` defines a private subagent registered under `assistant.subagents`.
 2. **Server-side execution (`server/app.ts`)**
    - Reads the per-browser `X-Device-Id` header (`server/lib/device.ts`) and scopes sessions and uploads to it.
@@ -154,8 +154,8 @@ config/
   app.ts                Branding, accent color, upload limits, and starter prompts
 orcha/
   index.ts              Orcha registry (Amarsia AI Gateway / direct providers + subagents)
-  assistant/            Atlas agent (instructions, actions, tests)
-  researcher/           Private subagent delegated by Atlas
+  assistant/            Orcha Agent (instructions, actions, tests)
+  researcher/           Private subagent delegated by Orcha Agent
 scripts/
   build-server.mjs      esbuild + orchajs/esbuild bundler emitting dist/server.mjs
 server/
